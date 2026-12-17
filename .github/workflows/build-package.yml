@@ -8,9 +8,9 @@ on:
         required: true
         default: "1"
       platforms:
-        description: Platforms to build, separated by spaces
+        description: Platforms to build, separated by spaces (macos-arm64 macos-x64 windows-x64 linux-x64 linux-arm64)
         required: true
-        default: macos-arm64 macos-x64 windows-x64 linux-x64 linux-arm64
+        default: macos-arm64
 
 permissions:
   contents: read

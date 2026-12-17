@@ -27,7 +27,9 @@ Run **Actions → Build Octos package** with:
 
 - **build**: `1` for a new Octos commit. Increase it to rebuild the same commit,
   for example after a Rust update in `pins.json`.
-- **platforms**: the platforms to build, separated by spaces.
+- **platforms**: the platforms to build, separated by spaces. The default is
+  `macos-arm64`, the only platform validated so far. Add another only once its
+  build has been checked.
 
 Before the release, each package is checked on its own platform:
 

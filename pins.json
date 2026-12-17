@@ -1,0 +1,15 @@
+{
+  "octos": {
+    "repository": "https://github.com/octos-org/octos",
+    "commit": "2bf49c1df1b751bf3816768f5e5d46540c7b7241",
+    "version": "2.1.0"
+  },
+  "rust": "1.100.0",
+  "platforms": {
+    "macos-arm64": "aarch64-apple-darwin",
+    "macos-x64": "x86_64-apple-darwin",
+    "windows-x64": "x86_64-pc-windows-msvc",
+    "linux-x64": "x86_64-unknown-linux-gnu",
+    "linux-arm64": "aarch64-unknown-linux-gnu"
+  }
+}

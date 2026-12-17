@@ -1,0 +1,28 @@
+{
+  "id": "_main",
+  "name": "Arcnix copilot",
+  "enabled": true,
+  "created_at": "2026-12-16T00:00:00Z",
+  "updated_at": "2026-12-16T00:00:00Z",
+  "config": {
+    "llm": {
+      "primary": {
+        "family_id": "custom",
+        "model_id": "build-check-model",
+        "route": {
+          "base_url": "http://127.0.0.1:9/v1",
+          "api_type": "openai",
+          "api_key_env": "ARCNIX_PROVIDER_KEY"
+        }
+      },
+      "fallbacks": []
+    },
+    "sub_providers": [],
+    "env_vars": {},
+    "tool_policy": {
+      "allow": [
+        "ask_user_question"
+      ]
+    }
+  }
+}

@@ -63,6 +63,12 @@ and network access to GitHub and crates.io. `--source` uses an existing checkout
 of the pinned commit. `--binary` packs an executable already built from it, to
 check the packaging without building; releases always build.
 
+## Tests
+
+`python3 -I -m unittest discover -s tests` checks the version and checkout
+checks without a toolchain or network. It runs on every pull request, and on
+each platform before its build.
+
 ## Licences
 
 Octos is released under the Apache License 2.0, and each package includes its

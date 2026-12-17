@@ -59,6 +59,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test build.py
+        run: |
+          python=python3
+          [[ "$RUNNER_OS" == Windows ]] && python=python
+          $python -I -m unittest discover -s tests -v
+
       - name: Install the pinned Rust toolchain
         run: |
           toolchain=$(python3 -I -c 'import json; print(json.load(open("pins.json"))["rust"])')

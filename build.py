@@ -78,11 +78,21 @@ def build(source, target):
 
 def check_version(binary):
     """`octos <version> (<commit> <build date>)`, the date being optional."""
-    pin = PINS["octos"]
-    expected = re.compile(rf"octos {re.escape(pin['version'])} \({pin['commit'][:8]}( \d{{4}}-\d{{2}}-\d{{2}})?\)")
     reported = output([binary, "--version"])
-    if not expected.fullmatch(reported):
+    if not reports_pin(reported):
+        pin = PINS["octos"]
         sys.exit(f"The executable reports {reported!r}, not version {pin['version']} at {pin['commit'][:8]}")
+
+
+def reports_pin(reported):
+    """Whether `octos --version` names the pinned version and commit. Octos takes the commit from
+    `git rev-parse --short HEAD`, whose length git chooses: at least 7 hex digits, more when the
+    checkout needs them to stay unique, so any such prefix of the pinned commit is accepted."""
+    pin = PINS["octos"]
+    match = re.fullmatch(
+        rf"octos {re.escape(pin['version'])} \((?P<commit>[0-9a-f]{{7,40}})( \d{{4}}-\d{{2}}-\d{{2}})?\)",
+        reported)
+    return bool(match) and pin["commit"].startswith(match["commit"])
 
 
 def child_env(root):

@@ -9,6 +9,14 @@ Uses only the standard library; run with `python3 -I build.py ...`.
 `--source` uses an existing checkout of the pinned commit instead of fetching
 one. `--binary` packs an executable already built from that checkout, for
 checking the packaging locally; releases always build.
+
+Builds are reproducible: the date Octos embeds in its version is the pinned
+commit's date, not the day of the build, the source is always built in the
+same folder (`/tmp/octos-build/<commit>`, `C:/octos-build/<commit>` on
+Windows), and other paths of the build machine are replaced by fixed names.
+Two builds of one commit with the same toolchain, target and system linker give
+the same executable and the same zip. A build there reuses an existing clean checkout
+of the pinned commit, and refuses one with local changes.
 """
 import argparse
 import hashlib
@@ -34,6 +42,8 @@ WINDOWS = os.name == "nt"
 EXE = "octos.exe" if WINDOWS else "octos"
 FEATURES = ["--no-default-features", "--features", "api"]
 LICENCE_FILES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE")
+# Octos's own notices, packed beside its LICENSE when the pinned commit has them.
+NOTICE_FILES = ("NOTICE", "NOTICE.md", "NOTICE.txt")
 # Never a real key: the check refuses to finish if this text lands in a file.
 FAKE_KEY = "fake-key-octos-build-check"
 PROFILE = "_main"
@@ -51,12 +61,22 @@ def output(command, **kwargs):
     return subprocess.run(command, check=True, capture_output=True, text=True, **kwargs).stdout.strip()
 
 
+def build_source():
+    """Where the pinned commit is checked out and built. Octos compiles its own source folder into
+    the executable (`env!("CARGO_MANIFEST_DIR")` in a skill's fallback path), which no path remap
+    reaches, so builds are byte-identical only when the source sits at the same absolute path. The
+    folder is named after the commit, so pins never share one."""
+    root = Path("C:/octos-build") if WINDOWS else Path("/tmp/octos-build")
+    return root / PINS["octos"]["commit"][:12]
+
+
 def checkout(source, work):
     """The pinned commit, fetched or checked, with no local changes."""
     pin = PINS["octos"]
     if source is None:
-        source = work / "octos"
-        source.mkdir()
+        source = build_source()
+    if not source.exists():
+        source.mkdir(parents=True)
         run(["git", "init", "-q", source])
         run(["git", "-C", source, "fetch", "-q", "--depth", "1", pin["repository"], pin["commit"]])
         run(["git", "-C", source, "checkout", "-q", "--detach", "FETCH_HEAD"])
@@ -68,11 +88,46 @@ def checkout(source, work):
     return source
 
 
-def build(source, target):
+def commit_date(source):
+    """The pinned commit's date, `YYYY-MM-DD`, from its committer time in UTC."""
+    epoch = int(output(["git", "-C", source, "show", "-s", "--format=%ct", "HEAD"]))
+    return time.strftime("%Y-%m-%d", time.gmtime(epoch)), epoch
+
+
+def date_shim(folder, day):
+    """A `date` that prints `day`, put first on PATH for the build. Octos's build script runs
+    `date +%Y-%m-%d` for the date in its version, so the date comes from the commit and every
+    build of it reports the same version. Not on Windows, where Rust runs only `date.exe`: there
+    the version has a date only if the runner has such an executable."""
+    shim = folder / "date"
+    shim.write_text(f"#!/bin/sh\nprintf '%s\\n' '{day}'\n", encoding="utf-8")
+    shim.chmod(0o755)
+    return folder
+
+
+def rust_flags(source):
+    """Flags that keep the build machine's paths out of the executable, as `\\x1f`-separated
+    CARGO_ENCODED_RUSTFLAGS (paths may contain spaces)."""
+    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
+    rustup_home = Path(os.environ.get("RUSTUP_HOME") or Path.home() / ".rustup").resolve()
+    prefixes = [(Path(source).resolve(), "/octos"), (cargo_home, "/cargo"), (rustup_home, "/rustup")]
+    return "\x1f".join(f"--remap-path-prefix={path}={name}" for path, name in prefixes)
+
+
+def build_env(source, shims):
+    day, epoch = commit_date(source)
+    env = dict(os.environ, CARGO_PROFILE_RELEASE_DEBUG="0", CARGO_PROFILE_RELEASE_STRIP="symbols",
+               CARGO_ENCODED_RUSTFLAGS=rust_flags(source), SOURCE_DATE_EPOCH=str(epoch))
+    env.pop("RUSTFLAGS", None)
+    if not WINDOWS:
+        env["PATH"] = os.pathsep.join([str(date_shim(shims, day)), env.get("PATH", "")])
+    return env
+
+
+def build(source, target, shims):
     toolchain = PINS["rust"]
-    env = dict(os.environ, CARGO_PROFILE_RELEASE_DEBUG="0", CARGO_PROFILE_RELEASE_STRIP="symbols")
     run(["cargo", f"+{toolchain}", "build", "--locked", "--release", "-p", "octos-cli",
-         *FEATURES, "--target", target], cwd=source, env=env)
+         *FEATURES, "--target", target], cwd=source, env=build_env(source, shims))
     return source / "target" / target / "release" / EXE
 
 
@@ -247,17 +302,25 @@ def third_party_licences(source, target):
             + "\n".join(sections))
 
 
+def manifest(platform, build_number):
+    """`component.json`: exactly the fields Arcnix's `software/octos.rs` reads, which refuses any
+    other (`deny_unknown_fields`) and any version, commit or build it does not pin."""
+    pin = PINS["octos"]
+    return {"version": pin["version"], "commit": pin["commit"], "build": build_number,
+            "platform": platform, "octos": f"bin/{EXE}"}
+
+
 def pack(out, platform, build_number, binary, source, licences):
     pin = PINS["octos"]
     name = f"octos-{pin['version']}-{build_number}-{platform}.zip"
-    manifest = {"version": pin["version"], "commit": pin["commit"], "build": build_number,
-                "platform": platform, "octos": f"bin/{EXE}"}
     entries = [
-        (MANIFEST, (json.dumps(manifest, indent=2) + "\n").encode(), 0o644),
+        (MANIFEST, (json.dumps(manifest(platform, build_number), indent=2) + "\n").encode(), 0o644),
         ("LICENSE", (source / "LICENSE").read_bytes(), 0o644),
         ("THIRD-PARTY-LICENSES.txt", licences.encode(), 0o644),
         (f"bin/{EXE}", Path(binary).read_bytes(), 0o755),
     ]
+    entries += [(notice, (source / notice).read_bytes(), 0o644)
+                for notice in NOTICE_FILES if (source / notice).is_file()]
     out.mkdir(parents=True, exist_ok=True)
     path = out / name
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
@@ -271,6 +334,24 @@ def pack(out, platform, build_number, binary, source, licences):
     return path
 
 
+def verify_package(path, platform, build_number):
+    """The zip as Arcnix installs it: the manifest Arcnix expects, nothing outside the package,
+    and an executable that, unpacked, runs and reports the pinned version."""
+    with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory(prefix="octos-verify-") as temp:
+        names = archive.namelist()
+        for name in names:
+            parts = Path(name).parts
+            if name.startswith("/") or ".." in parts or "\\" in name:
+                raise RuntimeError(f"Unsafe path in the package: {name}")
+        if json.loads(archive.read(MANIFEST)) != manifest(platform, build_number):
+            raise RuntimeError("component.json is not what Arcnix expects")
+        archive.extractall(temp)
+        executable = Path(temp) / "bin" / EXE
+        if not WINDOWS:
+            mode = (archive.getinfo(f"bin/{EXE}").external_attr >> 16) & 0o777
+            executable.chmod(mode)
+        check_version(executable)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--build", type=int, required=True, help="build number, from 1")
@@ -282,13 +363,20 @@ def main():
     if args.build < 1:
         sys.exit("The build number starts at 1")
     target = PINS["platforms"][args.platform]
+    if args.source and args.source.resolve() != build_source().resolve():
+        print(f"Building outside {build_source()}: the executable embeds another source path, so it "
+              "is not byte-identical to a release build", file=sys.stderr)
     with tempfile.TemporaryDirectory(prefix="octos-build-") as work:
-        source = checkout(args.source.resolve() if args.source else None, Path(work))
-        binary = args.binary.resolve() if args.binary else build(source, target)
+        work = Path(work)
+        source = checkout(args.source.resolve() if args.source else None, work)
+        shims = work / "shims"
+        shims.mkdir()
+        binary = args.binary.resolve() if args.binary else build(source, target, shims)
         check_version(binary)
         check_runtime(binary)
-        pack(args.out.resolve(), args.platform, args.build, binary, source,
-             third_party_licences(source, target))
+        path = pack(args.out.resolve(), args.platform, args.build, binary, source,
+                    third_party_licences(source, target))
+        verify_package(path, args.platform, args.build)
 
 
 if __name__ == "__main__":

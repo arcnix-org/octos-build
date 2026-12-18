@@ -16,6 +16,12 @@ on:
         type: boolean
         required: true
         default: false
+      macos_arm64_runner:
+        description: Runner image for macos-arm64 only (macos-15 or macos-26). Rebuild with the same image to reproduce a release.
+        type: choice
+        options: [macos-15, macos-26]
+        required: false
+        default: macos-15
 
 permissions:
   contents: read
@@ -29,13 +35,18 @@ jobs:
     env:
       BUILD: ${{ inputs.build }}
       PLATFORMS: ${{ inputs.platforms }}
+      MACOS_ARM64_RUNNER: ${{ inputs.macos_arm64_runner || 'macos-15' }}
     steps:
       - name: Check inputs and choose runners
         id: matrix
         run: |
           [[ "$BUILD" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid build number"; exit 1; }
+          case "$MACOS_ARM64_RUNNER" in
+            macos-15 | macos-26) ;;
+            *) echo "::error::Unsupported macOS ARM64 runner image"; exit 1 ;;
+          esac
           declare -A runners=(
-            [macos-arm64]=macos-15 [macos-x64]=macos-15-intel [windows-x64]=windows-2025
+            [macos-arm64]=$MACOS_ARM64_RUNNER [macos-x64]=macos-15-intel [windows-x64]=windows-2025
             [linux-x64]=ubuntu-24.04 [linux-arm64]=ubuntu-24.04-arm
           )
           include=()
@@ -82,6 +93,20 @@ jobs:
           [[ "$RUNNER_OS" == Windows ]] && python=python
           $python -I build.py --build "$BUILD" --platform "$PLATFORM" --out dist
 
+      # Arcnix supports macOS 13.0 and later (MACOSX_DEPLOYMENT_TARGET in its release workflow).
+      # The executable's minimum comes from the pinned Rust target, not from the runner's SDK.
+      - name: Record Xcode and the SDK, and check the minimum macOS
+        if: runner.os == 'macOS'
+        run: |
+          xcodebuild -version
+          echo "SDK $(xcrun --sdk macosx --show-sdk-version)"
+          work=$(mktemp -d)
+          unzip -q dist/*.zip bin/octos -d "$work"
+          vtool -show-build "$work/bin/octos"
+          minos=$(vtool -show-build "$work/bin/octos" | awk '$1 == "minos" { print $2 }')
+          [[ -n "$minos" ]] || { echo "::error::No minimum macOS in bin/octos"; exit 1; }
+          python3 -I -c 'import sys; v = tuple(int(n) for n in sys.argv[1].split(".")); sys.exit(0 if v <= (13, 0) else f"::error::bin/octos needs macOS {sys.argv[1]}; Arcnix supports 13.0")' "$minos"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-${{ matrix.platform }}
@@ -99,6 +124,7 @@ jobs:
       contents: write
     env:
       BUILD: ${{ inputs.build }}
+      MACOS_ARM64_RUNNER: ${{ inputs.macos_arm64_runner || 'macos-15' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,6 +155,9 @@ jobs:
             echo "- Built with \`--no-default-features --features api\`, Rust pinned in pins.json at $GITHUB_SHA"
             echo "- Each package passed the scoped \`_main\` runtime check in build.py before this release"
             echo "- Reproducible: rebuilding the same commit with build.py and the pinned toolchain gives the same zips"
+            if compgen -G '*-macos-arm64.zip' >/dev/null; then
+              echo "- macOS ARM64 built on the \`$MACOS_ARM64_RUNNER\` runner image; rebuild with the same image to compare"
+            fi
             echo
             echo '```'
             for file in *.zip; do echo "$(sha256sum "$file" | cut -d' ' -f1)  $(stat -c %s "$file")  $file"; done

@@ -45,6 +45,12 @@ Run **Actions → Build Octos package** with:
   workflow artifacts. Run once with it off, check the result, then run again with
   it on. A build number is published only once: the job refuses an existing
   release.
+- **macos_arm64_runner**: the runner image for `macos-arm64` only, `macos-15`
+  (the default) or `macos-26`, for example when the default's queue is long.
+  Other platforms keep their images. The image's Xcode decides the executable's
+  bytes, so the dry run and the publish run use the same image, and the release
+  notes name it. Either image gives macOS 11.0 as the minimum (the pinned Rust
+  target's), and the build checks that it is within Arcnix's 13.0.
 
 Before the release, each package is checked on its own platform:
 

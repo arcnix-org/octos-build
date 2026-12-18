@@ -11,6 +11,11 @@ on:
         description: Platforms to build, separated by spaces (macos-arm64 macos-x64 windows-x64 linux-x64 linux-arm64)
         required: true
         default: macos-arm64
+      publish:
+        description: Publish release octos-<version>-<build> (owner only, from main). Off builds and checks the packages and keeps them as workflow artifacts.
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -86,6 +91,9 @@ jobs:
   release:
     name: Publish release
     needs: build
+    # Only when asked, and only from main. The environment lets the owner require an approval.
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    environment: octos-release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -107,18 +115,30 @@ jobs:
         run: |
           read -r version commit < <(python3 -I -c 'import json; o = json.load(open("pins.json"))["octos"]; print(o["version"], o["commit"])')
           tag="octos-$version-$BUILD"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $tag exists; a build number is published once"
+            exit 1
+          fi
           cd dist
-          sha256sum *.zip > SHA256SUMS
+          sha256sum -- *.zip > SHA256SUMS
+          python3 -I ../pin.py --build "$BUILD" -- *.zip > arcnix-pin.txt
           {
             echo "Octos $version packaged for Arcnix, build $BUILD."
             echo
             echo "- Source: [octos-org/octos@${commit:0:8}](https://github.com/octos-org/octos/commit/$commit), unmodified"
             echo "- Built with \`--no-default-features --features api\`, Rust pinned in pins.json at $GITHUB_SHA"
             echo "- Each package passed the scoped \`_main\` runtime check in build.py before this release"
+            echo "- Reproducible: rebuilding the same commit with build.py and the pinned toolchain gives the same zips"
             echo
             echo '```'
             for file in *.zip; do echo "$(sha256sum "$file" | cut -d' ' -f1)  $(stat -c %s "$file")  $file"; done
             echo '```'
+            echo
+            echo "For Arcnix (\`crates/arcnix-core/src/software/octos.rs\`, also attached as \`arcnix-pin.txt\`):"
+            echo
+            echo '```rust'
+            cat arcnix-pin.txt
+            echo '```'
           } > notes.md
-          gh release create "$tag" *.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create "$tag" ./*.zip SHA256SUMS arcnix-pin.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Octos $version, build $BUILD" --notes-file notes.md

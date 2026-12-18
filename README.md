@@ -15,13 +15,24 @@ A package is a zip with:
   executable;
 - Octos's `LICENSE`, and `THIRD-PARTY-LICENSES.txt` with the licence files of every
   crate the executable links. Some crates ship no licence file; for those the
-  file names the licence their manifest declares.
+  file names the licence their manifest declares;
+- Octos's `NOTICE`, when the pinned commit has one (the current pin has none).
+
+`component.json` has exactly the fields Arcnix's `software/octos.rs` reads. Arcnix
+refuses any other field, and any version, commit, build or platform it does not
+pin. Octos's `model_catalog.json` is not packed: the pinned commit compiles it into
+the executable.
 
 The platforms are those Arcnix releases for: `macos-arm64`, `macos-x64`,
 `windows-x64`, `linux-x64` and `linux-arm64`. Arcnix enables the copilot on a
 platform only after validating it there, whether or not a package exists.
 
 ## Publishing a build
+
+Publishing is the owner's step. The release job runs only when **publish** is on,
+only from `main`, and only after the `octos-release` environment's required
+reviewer approves it. Create that environment once (Settings → Environments)
+with the owner as required reviewer.
 
 Run **Actions → Build Octos package** with:
 
@@ -30,6 +41,10 @@ Run **Actions → Build Octos package** with:
 - **platforms**: the platforms to build, separated by spaces. The default is
   `macos-arm64`, the only platform validated so far. Add another only once its
   build has been checked.
+- **publish**: off by default. Off, the packages are built, checked and kept as
+  workflow artifacts. Run once with it off, check the result, then run again with
+  it on. A build number is published only once: the job refuses an existing
+  release.
 
 Before the release, each package is checked on its own platform:
 
@@ -39,12 +54,41 @@ Before the release, each package is checked on its own platform:
   key;
 - it offers `runtime.host_scoped_profile.v1` and loads the template's route;
 - it exits when its input closes;
-- the key appears in no file and not in its error output.
+- the key appears in no file and not in its error output;
+- the packed zip is checked as Arcnix installs it: its manifest, no path outside
+  the package, and an executable that runs from it.
 
 Arcnix's own contract tests check the rest of the protocol. Then the release
-`octos-<version>-<build>` is published with the zips and `SHA256SUMS`. Arcnix pins
-each zip's URL, size and SHA-256 in `software/octos.rs`, so a release is used only
-after an Arcnix change that names it.
+`octos-<version>-<build>` is published with:
+
+- the zips;
+- `SHA256SUMS`;
+- `arcnix-pin.txt`, the lines Arcnix's `software/octos.rs` pins (the release URL,
+  and each zip's platform, file name, size and SHA-256), written by `pin.py`.
+
+A release is used only after an Arcnix change that pins it, so publishing one
+changes nothing for people until then.
+
+## Reproducible builds
+
+Two builds of one commit, with the toolchain in `pins.json`, for the same target,
+with the same system linker and SDK (on macOS, the same Xcode; in Actions, the
+same runner image), give the same executable and the same zip:
+
+- Octos's build script puts the build date in its version. `build.py` supplies the
+  pinned commit's date, not the day of the build. On Windows the stand-in cannot
+  be used (Rust runs only `date.exe`), so the version carries a date only if the
+  runner has one on its path; Windows reproducibility is checked with its
+  validation (Arcnix R-3).
+- Octos compiles its own source folder into the executable, so the source is
+  always built at `/tmp/octos-build/<commit>` (`C:/octos-build/<commit>` on
+  Windows). A clean checkout there is reused; one with local changes is refused.
+- The Cargo and rustup folders are remapped to fixed names, and the zip's entries
+  have fixed dates, order and permissions.
+
+To check a release, rebuild it with the same runner image (or Xcode) and compare
+its SHA-256 with `SHA256SUMS`. A different linker version gives a different
+executable without any change to Octos.
 
 ## A new Octos commit
 
@@ -60,13 +104,19 @@ python3 -I build.py --build 1 --platform macos-arm64
 
 Needs Python 3.9 or later, Git, rustup with the toolchain named in `pins.json`,
 and network access to GitHub and crates.io. `--source` uses an existing checkout
-of the pinned commit. `--binary` packs an executable already built from it, to
-check the packaging without building; releases always build.
+of the pinned commit; outside the fixed folder, the result is not byte-identical
+to a release. `--binary` packs an executable already built from it, to check the
+packaging without building; releases always build.
+
+To install a local package in a development build of Arcnix, set
+`ARCNIX_OCTOS_PACKAGE` to the zip and open the copilot. Arcnix's contract tests
+take it from `ARCNIX_TEST_OCTOS_PACKAGE`.
 
 ## Tests
 
-`python3 -I -m unittest discover -s tests` checks the version and checkout
-checks without a toolchain or network. It runs on every pull request, and on
+`python3 -I -m unittest discover -s tests` checks the version and checkout checks,
+reproducibility, the package's layout and manifest, and `pin.py`, without a
+toolchain or network. It runs on every pull request, and on
 each platform before its build.
 
 ## Licences

@@ -17,11 +17,11 @@ on:
         required: true
         default: false
       macos_arm64_runner:
-        description: Runner image for macos-arm64 only (macos-15 or macos-26). Rebuild with the same image to reproduce a release.
+        description: Use the configured ARM64 runner by default or choose a specific hosted image.
         type: choice
-        options: [macos-15, macos-26]
+        options: [auto, macos-15, macos-26]
         required: false
-        default: macos-15
+        default: auto
 
 permissions:
   contents: read
@@ -35,14 +35,14 @@ jobs:
     env:
       BUILD: ${{ inputs.build }}
       PLATFORMS: ${{ inputs.platforms }}
-      MACOS_ARM64_RUNNER: ${{ inputs.macos_arm64_runner || 'macos-15' }}
+      MACOS_ARM64_RUNNER: ${{ (inputs.macos_arm64_runner != 'auto' && inputs.macos_arm64_runner) || (github.ref == 'refs/heads/main' && vars.MACOS_ARM64_RUNNER) || 'macos-15' }}
     steps:
       - name: Check inputs and choose runners
         id: matrix
         run: |
           [[ "$BUILD" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid build number"; exit 1; }
           case "$MACOS_ARM64_RUNNER" in
-            macos-15 | macos-26) ;;
+            macos-15 | macos-26 | macos-latest | arcnix-local-macos-arm64) ;;
             *) echo "::error::Unsupported macOS ARM64 runner image"; exit 1 ;;
           esac
           declare -A runners=(
@@ -124,7 +124,7 @@ jobs:
       contents: write
     env:
       BUILD: ${{ inputs.build }}
-      MACOS_ARM64_RUNNER: ${{ inputs.macos_arm64_runner || 'macos-15' }}
+      MACOS_ARM64_RUNNER: ${{ (inputs.macos_arm64_runner != 'auto' && inputs.macos_arm64_runner) || (github.ref == 'refs/heads/main' && vars.MACOS_ARM64_RUNNER) || 'macos-15' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,7 +156,7 @@ jobs:
             echo "- Each package passed the scoped \`_main\` runtime check in build.py before this release"
             echo "- Reproducible: rebuilding the same commit with build.py and the pinned toolchain gives the same zips"
             if compgen -G '*-macos-arm64.zip' >/dev/null; then
-              echo "- macOS ARM64 built on the \`$MACOS_ARM64_RUNNER\` runner image; rebuild with the same image to compare"
+              echo "- macOS ARM64 built on the \`$MACOS_ARM64_RUNNER\` runner. Check the recorded Xcode and SDK versions when reproducing this build"
             fi
             echo
             echo '```'
